@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.DS_Store
+data/raw/fotmob/
+data/matches.parquet
+data/match_team_stats.parquet
+data/predictions/
+models/*.joblib
+models/metrics.json
