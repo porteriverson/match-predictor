@@ -42,7 +42,7 @@ def main() -> None:
 
     if finished:
         match_id = finished.get("id")
-        details = client.get_match_details(match_id)
+        details = client.get_match_data(match_id, page_url=finished.get("pageUrl"))
         path = client.save_json(f"match_{match_id}_finished.json", details)
         print(f"saved finished match {match_id} -> {path}")
     else:
@@ -50,7 +50,7 @@ def main() -> None:
 
     if upcoming:
         match_id = upcoming.get("id")
-        details = client.get_match_details(match_id)
+        details = client.get_match_data(match_id, page_url=upcoming.get("pageUrl"))
         path = client.save_json(f"match_{match_id}_upcoming.json", details)
         print(f"saved upcoming match {match_id} -> {path}")
     else:

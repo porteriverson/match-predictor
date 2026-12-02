@@ -12,6 +12,7 @@ from match_predictor.fotmob_client import FotmobClient, FotmobError, FotmobRateL
 from match_predictor.ingest import get_upcoming_matchweek, load_matches
 from match_predictor.paths import (
     FOTMOB_MATCHES_CACHE_DIR,
+    FOTMOB_RAW_DIR,
     MATCH_TEAM_STATS_PARQUET,
     PREMATCH_SNAPSHOTS_PARQUET,
     ensure_dirs,
@@ -142,7 +143,7 @@ def _starter_physical(team: dict[str, Any]) -> tuple[float | None, float | None]
 
 
 def parse_match_details(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Extract one row per team from a Fotmob matchDetails payload."""
+    """Extract one row per team from a FotMob match-page payload."""
     general = payload.get("general") or {}
     content = payload.get("content") or {}
     lineup = content.get("lineup") or {}
@@ -359,10 +360,36 @@ def load_cached_details(fotmob_match_id: str | int) -> dict[str, Any] | None:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _cached_match_page_urls() -> dict[str, str]:
+    """Recover page URLs from previously cached league payloads."""
+    urls: dict[str, str] = {}
+    for path in FOTMOB_RAW_DIR.glob("league_*.json"):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        fixtures = payload.get("fixtures") or {}
+        matches = fixtures.get("allMatches") or []
+        if not matches:
+            matches = (
+                ((payload.get("overview") or {}).get("matches") or {}).get(
+                    "allMatches"
+                )
+                or []
+            )
+        for match in matches:
+            match_id = match.get("id")
+            page_url = match.get("pageUrl")
+            if match_id is not None and isinstance(page_url, str) and page_url:
+                urls[str(match_id)] = page_url
+    return urls
+
+
 def fetch_and_cache_details(
     fotmob_match_id: str | int,
     client: FotmobClient | None = None,
     *,
+    page_url: str | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
     ensure_dirs()
@@ -373,9 +400,9 @@ def fetch_and_cache_details(
         if isinstance(payload, dict) and "content" in payload:
             return payload
         path.unlink(missing_ok=True)
-    payload = client.get_match_details(fotmob_match_id)
+    payload = client.get_match_data(fotmob_match_id, page_url=page_url)
     if not isinstance(payload, dict) or "content" not in payload:
-        raise FotmobError(f"Unexpected matchDetails payload for {fotmob_match_id}")
+        raise FotmobError(f"Unexpected match-page payload for {fotmob_match_id}")
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return payload
 
@@ -390,7 +417,7 @@ def enrich_match_details(
     network: bool = True,
     client: FotmobClient | None = None,
 ) -> dict[str, int]:
-    """Fetch/parse matchDetails for matches missing from the stats store.
+    """Fetch/parse match-page data for matches missing from the stats store.
 
     Prefers local cache. Network fetches are paced and stop on rate limits.
     Prematch lineup/availability rows are frozen into prematch_snapshots.parquet
@@ -432,7 +459,8 @@ def enrich_match_details(
     if include_upcoming:
         upcoming_ids = set(get_upcoming_matchweek(matches)["match_id"].astype(str))
 
-    to_process: list[tuple[str, str]] = []
+    to_process: list[tuple[str, str, str | None]] = []
+    cached_page_urls = _cached_match_page_urls()
     for _, row in candidates.iterrows():
         match_id = str(row["match_id"])
         fid = fotmob_id_from_match_id(match_id)
@@ -440,7 +468,10 @@ def enrich_match_details(
             continue
         if match_id in have_ids and match_id not in upcoming_ids and not force:
             continue
-        to_process.append((match_id, fid))
+        page_url = row.get("page_url")
+        if not isinstance(page_url, str) or not page_url:
+            page_url = cached_page_urls.get(fid)
+        to_process.append((match_id, fid, page_url))
 
     if limit is not None:
         to_process = to_process[:limit]
@@ -464,14 +495,21 @@ def enrich_match_details(
             prematch_touched += pre_count
         new_rows = []
 
-    for match_id, fid in to_process:
+    for match_id, fid, page_url in to_process:
         path = cache_path_for(fid)
-        had_cache = path.exists() and not force
+        refresh_upcoming = match_id in upcoming_ids
+        force_fetch = force or refresh_upcoming
+        had_cache = path.exists() and not force_fetch
         if not had_cache and not network:
             skipped += 1
             continue
         try:
-            payload = fetch_and_cache_details(fid, client=client, force=force)
+            payload = fetch_and_cache_details(
+                fid,
+                client=client,
+                page_url=page_url,
+                force=force_fetch,
+            )
             if not had_cache:
                 fetched += 1
                 if sleep_s > 0:

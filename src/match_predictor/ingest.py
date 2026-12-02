@@ -23,6 +23,7 @@ CANONICAL_COLUMNS = [
     "result",
     "source",
     "status",
+    "page_url",
 ]
 
 
@@ -81,6 +82,7 @@ def load_seed_matches(path=SEED_RAW_CSV) -> pd.DataFrame:
                 "result": _result_from_goals(home_goals, away_goals),
                 "source": "seed",
                 "status": "finished",
+                "page_url": None,
             }
         )
     return pd.DataFrame(rows, columns=CANONICAL_COLUMNS)
@@ -131,6 +133,7 @@ def _fotmob_match_to_row(match: dict[str, Any], season: str) -> dict[str, Any]:
         "result": _result_from_goals(home_goals, away_goals) if finished else None,
         "source": "fotmob",
         "status": match_status,
+        "page_url": match.get("pageUrl"),
     }
 
 
@@ -141,6 +144,14 @@ def fetch_fotmob_season(
 ) -> pd.DataFrame:
     client = client or FotmobClient()
     payload = client.get_league(league_id, season=season)
+    return _fotmob_league_payload_to_frame(payload, season=season)
+
+
+def _fotmob_league_payload_to_frame(
+    payload: dict[str, Any],
+    *,
+    season: str | None = None,
+) -> pd.DataFrame:
     selected = season or (
         (payload.get("details") or {}).get("selectedSeason")
         or ((payload.get("overview") or {}).get("selectedSeason"))
@@ -237,10 +248,11 @@ def bootstrap_from_seed_and_fotmob(
     seasons = seasons or default_bootstrap_seasons(client)
     frames = [load_seed_matches()]
     for season in seasons:
-        frames.append(fetch_fotmob_season(client=client, season=season))
+        payload = client.get_league(PL_LEAGUE_ID, season=season)
+        frames.append(_fotmob_league_payload_to_frame(payload, season=season))
         client.save_json(
             f"league_47_{season.replace('/', '-')}.json",
-            client.get_league(PL_LEAGUE_ID, season=season),
+            payload,
         )
     combined = _dedupe_matches(pd.concat(frames, ignore_index=True))
     save_matches(combined)
@@ -251,12 +263,13 @@ def sync_current_season(client: FotmobClient | None = None) -> pd.DataFrame:
     """Pull the current PL season from Fotmob and upsert into local history."""
     client = client or FotmobClient()
     existing = load_matches()
-    current = fetch_fotmob_season(client=client, season=None)
+    payload = client.get_league(PL_LEAGUE_ID)
+    current = _fotmob_league_payload_to_frame(payload)
     season = current["season"].dropna().iloc[0] if not current.empty else None
     if season:
         client.save_json(
             f"league_47_{str(season).replace('/', '-')}_latest.json",
-            client.get_league(PL_LEAGUE_ID),
+            payload,
         )
     combined = _dedupe_matches(pd.concat([existing, current], ignore_index=True))
     save_matches(combined)

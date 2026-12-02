@@ -113,7 +113,7 @@ def probe() -> None:
 
     if finished:
         match_id = finished["id"]
-        details = client.get_match_details(match_id)
+        details = client.get_match_data(match_id, page_url=finished.get("pageUrl"))
         path = client.save_json(f"match_{match_id}_finished.json", details)
         typer.echo(f"saved finished match {match_id} -> {path}")
     else:
@@ -121,7 +121,7 @@ def probe() -> None:
 
     if upcoming:
         match_id = upcoming["id"]
-        details = client.get_match_details(match_id)
+        details = client.get_match_data(match_id, page_url=upcoming.get("pageUrl"))
         path = client.save_json(f"match_{match_id}_upcoming.json", details)
         typer.echo(f"saved upcoming match {match_id} -> {path}")
     else:
@@ -200,7 +200,7 @@ def enrich(
         False, help="Only parse local cached JSON; no network"
     ),
 ) -> None:
-    """Backfill/incremental Fotmob matchDetails into match_team_stats.parquet."""
+    """Backfill/incremental match-page data into match_team_stats.parquet."""
     from match_predictor.match_details import enrich_from_cache_only, enrich_match_details
     from match_predictor.paths import MATCH_TEAM_STATS_PARQUET
 

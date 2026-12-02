@@ -49,9 +49,9 @@ The model predicts `H` / `D` / `A` with class probabilities.
 
 ## Notes
 
-Fotmob’s web API is unofficial and lives under `https://www.fotmob.com/api/data/`. Schemas can change; raw responses are cached under `data/raw/fotmob/`.
+League fixtures and match details are fetched from FotMob’s public web pages and their embedded `__NEXT_DATA__` JSON. League pages provide season fixtures and each fixture’s match page URL; match pages provide stats, lineups, and availability. Upcoming match pages are refreshed each run so prematch snapshots stay current. The extracted page props are cached under `data/raw/fotmob/`.
 
-Be gentle with the API:
+Be gentle with FotMob’s pages:
 - `sync` / `run-weekly` only do a **light** enrich (cache harvest + upcoming MW + ~20 recent finished).
 - Full history backfill is opt-in via `enrich`, defaults to **1.5s** between network calls, stops on rate limit, and resumes from cache next time.
 - Prefer `enrich --cache-only` after a partial download to rebuild `match_team_stats.parquet` with zero API traffic.
